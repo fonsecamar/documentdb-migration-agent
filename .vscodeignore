@@ -1,0 +1,8 @@
+**
+!package.json
+!README.md
+!LICENSE
+!agents/*.agent.md
+!skills/**/SKILL.md
+!out/extension.js
+!out/THIRD-PARTY-NOTICES.txt

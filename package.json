@@ -1,0 +1,382 @@
+{
+  "name": "documentdb-schema-migrator",
+  "displayName": "DocumentDB Migration",
+  "description": "Migrate application persistence code and database schemas to Azure DocumentDB with VS Code agents",
+  "version": "0.1.30",
+  "publisher": "DocumentDB",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/fonsecamar/documentdb-migration-agent.git"
+  },
+  "engines": {
+    "vscode": "^1.148.0"
+  },
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false
+    }
+  },
+  "categories": [
+    "Data Science",
+    "Other"
+  ],
+  "keywords": [
+    "database",
+    "migration",
+    "documentdb",
+    "mongodb",
+    "azure",
+    "nosql",
+    "schema"
+  ],
+  "main": "./out/extension.js",
+  "contributes": {
+    "chatAgents": [
+      {
+        "path": "./agents/documentdb-migration.agent.md"
+      },
+      {
+        "path": "./agents/documentdb-discovery.agent.md"
+      },
+      {
+        "path": "./agents/documentdb-cassandra-source.agent.md"
+      },
+      {
+        "path": "./agents/documentdb-target.agent.md"
+      },
+      {
+        "path": "./agents/documentdb-application-plan.agent.md"
+      },
+      {
+        "path": "./agents/documentdb-application.agent.md"
+      },
+      {
+        "path": "./agents/documentdb-infrastructure.agent.md"
+      },
+      {
+        "path": "./agents/documentdb-validation.agent.md"
+      }
+    ],
+    "chatSkills": [
+      {
+        "path": "./skills/documentdb-cassandra/SKILL.md"
+      },
+      {
+        "path": "./skills/documentdb-node/SKILL.md"
+      },
+      {
+        "path": "./skills/documentdb-python/SKILL.md"
+      },
+      {
+        "path": "./skills/documentdb-csharp/SKILL.md"
+      },
+      {
+        "path": "./skills/documentdb-java/SKILL.md"
+      },
+      {
+        "path": "./skills/documentdb-arm/SKILL.md"
+      },
+      {
+        "path": "./skills/documentdb-bicep/SKILL.md"
+      },
+      {
+        "path": "./skills/documentdb-terraform/SKILL.md"
+      }
+    ],
+    "languageModelTools": [
+      {
+        "name": "documentdb_migration_capabilities",
+        "toolReferenceName": "documentdbCapabilities",
+        "displayName": "DocumentDB Migration Capabilities",
+        "modelDescription": "List registered source databases, schema and application capabilities, and target drivers. No database or workspace is accessed.",
+        "canBeReferencedInPrompt": true,
+        "inputSchema": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+        }
+      },
+      {
+        "name": "documentdb_migration_bind",
+        "toolReferenceName": "documentdbBindPhase",
+        "displayName": "Link Migration Phase Chat",
+        "modelDescription": "Link the current native Chat session to the selected migration phase without copying its transcript.",
+        "canBeReferencedInPrompt": true,
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "applicationPath": {
+              "type": "string"
+            },
+            "workspaceFolder": {
+              "type": "string"
+            },
+            "source": {
+              "type": "string",
+              "description": "Source from the migration launch scope, if specified."
+            },
+            "phase": {
+              "enum": [
+                "discovery",
+                "assessment",
+                "migration"
+              ]
+            }
+          },
+          "required": [
+            "phase"
+          ],
+          "additionalProperties": false
+        }
+      },
+      {
+        "name": "documentdb_migration_report",
+        "toolReferenceName": "documentdbSaveReport",
+        "displayName": "Save Scoped Migration Report",
+        "modelDescription": "Save a scoped report or concise phase memory, without credentials, records, or source excerpts, under .documentdb-migrator.",
+        "canBeReferencedInPrompt": true,
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "applicationPath": {
+              "type": "string"
+            },
+            "workspaceFolder": {
+              "type": "string"
+            },
+            "phase": {
+              "enum": [
+                "discovery",
+                "assessment",
+                "migration"
+              ]
+            },
+            "kind": {
+              "enum": [
+                "discovery",
+                "assessment",
+                "blockers",
+                "schema",
+                "validation",
+                "memory"
+              ]
+            },
+            "complete": {
+              "type": "boolean",
+              "description": "Set true only for the final discovery, assessment, or validation report when its phase is complete."
+            },
+            "discoveredSources": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "uniqueItems": true,
+              "description": "For a final Discovery report, list every registered source ID verified in application code. Use an empty array if none were confirmed. Do not include auto."
+            },
+            "report": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "report"
+          ],
+          "additionalProperties": false
+        }
+      },
+      {
+        "name": "documentdb_migration_inventory",
+        "toolReferenceName": "documentdbInventory",
+        "displayName": "Discover Database SDKs in the Application",
+        "modelDescription": "Return registered language, source SDK dependency leads and target drivers from project manifests in the selected local workspace. Does not read database contents.",
+        "canBeReferencedInPrompt": true,
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "source": {
+              "type": "string",
+              "description": "Registered source ID, or auto for discovery."
+            },
+            "applicationPath": {
+              "type": "string",
+              "description": "Application folder relative to the selected workspace root. Defaults to the root."
+            },
+            "workspaceFolder": {
+              "type": "string",
+              "description": "Exact Explorer folder name, required for multi-root workspaces."
+            }
+          },
+          "required": [
+            "source"
+          ],
+          "additionalProperties": false
+        }
+      },
+      {
+        "name": "documentdb_migration_code_protection",
+        "toolReferenceName": "documentdbCodeProtection",
+        "displayName": "Check Migration Code Protection",
+        "modelDescription": "Read-only Git check for the scoped application. Recommend a migration branch or backup before workspace edits; never changes Git state.",
+        "canBeReferencedInPrompt": true,
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "applicationPath": {
+              "type": "string",
+              "description": "Application folder relative to the workspace root."
+            },
+            "workspaceFolder": {
+              "type": "string",
+              "description": "Exact Explorer folder name for a multi-root workspace."
+            }
+          },
+          "additionalProperties": false
+        }
+      }
+    ],
+    "commands": [
+      {
+        "command": "documentdb-migrator.manageChatModels",
+        "title": "Configure Chat Models",
+        "category": "DocumentDB Migration"
+      },
+      {
+        "command": "documentdb-migrator.openMigrationExplorer",
+        "title": "Open DocumentDB Migration Explorer",
+        "enablement": "workspaceFolderCount > 0 && isWorkspaceTrusted",
+        "icon": "$(database)"
+      },
+      {
+        "command": "documentdb-migrator.migrateFolder",
+        "title": "Migrate to Azure DocumentDB",
+        "enablement": "workspaceFolderCount > 0",
+        "icon": "$(comment-discussion)"
+      },
+      {
+        "command": "documentdb-migrator.openPhaseChat",
+        "title": "Start or Resume Phase in Chat",
+        "icon": "$(comment-discussion)"
+      },
+      {
+        "command": "documentdb-migrator.newPhaseChat",
+        "title": "New Chat from Project Memory"
+      },
+      {
+        "command": "documentdb-migrator.createProject",
+        "title": "Start Migration",
+        "category": "DocumentDB Migration",
+        "enablement": "workspaceFolderCount > 0",
+        "icon": "$(add)"
+      },
+      {
+        "command": "documentdb-migrator.refreshProjects",
+        "title": "Refresh Projects",
+        "icon": "$(refresh)"
+      }
+    ],
+    "views": {
+      "explorer": [
+        {
+          "id": "documentdb-migrator.projectExplorer",
+          "name": "DocumentDB Migration",
+          "when": "workspaceFolderCount > 0 && isWorkspaceTrusted && documentdbMigration.explorerEnabled",
+          "icon": "$(database)",
+          "visibility": "visible"
+        }
+      ]
+    },
+    "viewsWelcome": [
+      {
+        "view": "documentdb-migrator.projectExplorer",
+        "contents": "Plan a schema and application migration to Azure DocumentDB.\n[Start Migration](command:documentdb-migrator.createProject)"
+      }
+    ],
+    "menus": {
+      "explorer/context": [
+        {
+          "command": "documentdb-migrator.openMigrationExplorer",
+          "when": "explorerResourceIsFolder && resourceScheme == file && isWorkspaceTrusted",
+          "group": "navigation@21"
+        },
+        {
+          "command": "documentdb-migrator.migrateFolder",
+          "when": "explorerResourceIsFolder && resourceScheme == file && isWorkspaceTrusted",
+          "group": "navigation@20"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "documentdb-migrator.openPhaseChat",
+          "when": "false"
+        },
+        {
+          "command": "documentdb-migrator.newPhaseChat",
+          "when": "false"
+        },
+        {
+          "command": "documentdb-migrator.refreshProjects",
+          "when": "false"
+        }
+      ],
+      "view/title": [
+        {
+          "command": "documentdb-migrator.createProject",
+          "when": "view == documentdb-migrator.projectExplorer",
+          "group": "navigation@1"
+        },
+        {
+          "command": "documentdb-migrator.refreshProjects",
+          "when": "view == documentdb-migrator.projectExplorer",
+          "group": "navigation@2"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "documentdb-migrator.openPhaseChat",
+          "when": "view == documentdb-migrator.projectExplorer && viewItem == migrationPhaseAvailable",
+          "group": "inline@1"
+        },
+        {
+          "command": "documentdb-migrator.newPhaseChat",
+          "when": "view == documentdb-migrator.projectExplorer && viewItem == migrationPhaseAvailable",
+          "group": "1_actions@1"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "DocumentDB Schema Migrator",
+      "properties": {
+        "documentdb-migrator.chat.modelMode": {
+          "type": "string",
+          "enum": [
+            "vscode",
+            "external"
+          ],
+          "default": "vscode",
+          "scope": "application",
+          "description": "Use the current native Chat model. In external mode, the agent can remind you to select the intended tool-capable provider."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "vscode:prepublish": "npm run build && node scripts/bundle.cjs",
+    "build": "tsc -p .",
+    "lint": "eslint src --ext ts",
+    "pretest": "npm run build && npm run lint",
+    "test": "jest",
+    "package": "npm exec --yes --package=@vscode/vsce -- vsce package --no-dependencies"
+  },
+  "devDependencies": {
+    "@types/jest": "^29.5.11",
+    "@types/node": "^20.x",
+    "@types/vscode": "^1.85.0",
+    "@typescript-eslint/eslint-plugin": "^6.15.0",
+    "@typescript-eslint/parser": "^6.15.0",
+    "esbuild": "^0.28.2",
+    "eslint": "^8.56.0",
+    "jest": "^29.7.0",
+    "ts-jest": "^29.1.1",
+    "typescript": "^5.3.3"
+  }
+}
