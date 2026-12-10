@@ -9,7 +9,7 @@ interface PrivateSourceModule {
     recipes: MigrationRecipe[];
 }
 function resolvePrivateModule() {
-    const extension = extensions?.getExtension('DocumentDB.documentdb-schema-migrator');
+    const extension = extensions?.getExtension('DocumentDB.documentdb-migration-agent');
     const root = extension ? join(extension.extensionPath, 'out') : runtimeRoot;
     const modulePath = join(root, 'migration', 'sources', 'private', 'index');
     if (extension) {

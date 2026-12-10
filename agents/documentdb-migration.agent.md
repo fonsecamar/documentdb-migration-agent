@@ -2,7 +2,7 @@
 name: DocumentDB Migration
 description: Coordinate migration of an application's database schema and persistence code to Azure DocumentDB, without moving data.
 target: vscode
-tools: ['agent', 'documentdb.documentdb-schema-migrator/documentdbCapabilities', 'documentdb.documentdb-schema-migrator/documentdbCodeProtection', 'documentdb.documentdb-schema-migrator/documentdbBindPhase', 'documentdb.documentdb-schema-migrator/documentdbSaveReport']
+tools: ['agent', 'documentdb.documentdb-migration-agent/documentdbCapabilities', 'documentdb.documentdb-migration-agent/documentdbCodeProtection', 'documentdb.documentdb-migration-agent/documentdbBindPhase', 'documentdb.documentdb-migration-agent/documentdbSaveReport']
 agents: ['DocumentDB Discovery', 'DocumentDB Cassandra Source', 'DocumentDB Target', 'DocumentDB Application Plan', 'DocumentDB Infrastructure', 'DocumentDB Application', 'DocumentDB Validation']
 ---
 

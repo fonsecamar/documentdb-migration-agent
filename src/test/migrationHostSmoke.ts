@@ -5,7 +5,7 @@ import * as vscode from 'vscode';
 import { checkMigrationChatAvailability } from '../migration/migrationChat';
 import { isPhaseComplete, openScopedProject, projectRoot } from '../migration/projectStorage';
 
-const extensionId = 'DocumentDB.documentdb-schema-migrator';
+const extensionId = 'DocumentDB.documentdb-migration-agent';
 
 async function invoke(name: string, input: object): Promise<unknown> {
     const result = await vscode.lm.invokeTool(`documentdb_migration_${name}`, { input, toolInvocationToken: undefined });

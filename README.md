@@ -1,4 +1,4 @@
-# DocumentDB Migration Agent extension for VS Code
+# DocumentDB Migration Agent for VS Code
 
 Prepare your application to move to Azure DocumentDB without leaving VS Code. The extension examines how your application uses its current database, proposes a target schema and code changes, and applies only the changes you approve.
 
@@ -22,7 +22,7 @@ Prepare your application to move to Azure DocumentDB without leaving VS Code. Th
 
 You'll need VS Code Desktop 1.148 or later, a trusted local workspace containing your application, and a Chat model that supports tool use. Keep any available schema definitions and deployment files in the workspace so the extension can include them in its assessment.
 
-1. Get the **DocumentDB Migration** `.vsix` package or [build it from source](#build-from-source). In the VS Code Command Palette, run **Extensions: Install from VSIX...** and select the package.
+1. Get the **DocumentDB Migration Agent** `.vsix` package or [build it from source](#build-from-source). In the VS Code Command Palette, run **Extensions: Install from VSIX...** and select the package.
 2. Open your application workspace. In **DocumentDB Migration Explorer**, select **Start Migration**. You can also right-click the application folder and choose **Migrate to Azure DocumentDB**.
 3. Follow the three phases below. You decide when to move forward and what the extension can change.
 

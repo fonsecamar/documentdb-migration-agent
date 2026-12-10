@@ -1,6 +1,6 @@
 {
-  "name": "documentdb-schema-migrator",
-  "displayName": "DocumentDB Migration",
+  "name": "documentdb-migration-agent",
+  "displayName": "DocumentDB Migration Agent",
   "description": "Migrate application persistence code and database schemas to Azure DocumentDB with VS Code agents",
   "version": "0.1.30",
   "publisher": "DocumentDB",

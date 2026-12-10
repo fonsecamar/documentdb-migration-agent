@@ -2,7 +2,7 @@
 name: DocumentDB Discovery
 description: Identify the selected application's source SDKs and evidence for a DocumentDB migration.
 user-invocable: false
-tools: ['read', 'search', 'documentdb.documentdb-schema-migrator/documentdbInventory']
+tools: ['read', 'search', 'documentdb.documentdb-migration-agent/documentdbInventory']
 ---
 
 Return a distinct list of registered source IDs verified in code, with their module bindings and evidence, for the coordinator to persist. Keep selected or suspected sources separate from confirmed ones.
