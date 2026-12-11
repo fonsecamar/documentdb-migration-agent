@@ -2,7 +2,7 @@
   "name": "documentdb-migration-agent",
   "displayName": "DocumentDB Migration Agent",
   "description": "Migrate application persistence code and database schemas to Azure DocumentDB with VS Code agents",
-  "version": "0.1.30",
+  "version": "0.1.31",
   "publisher": "DocumentDB",
   "repository": {
     "type": "git",
@@ -133,97 +133,311 @@
         "name": "documentdb_migration_map",
         "toolReferenceName": "documentdbMigrationMap",
         "displayName": "Read or Save Migration Execution Map",
-        "modelDescription": "Persist a consolidated, versioned execution map during Discovery or Assessment, or read bounded summaries/ID slices with source-file freshness during any phase. No application edits or database access. Read without ids for summary pages (follow nextOffset), with ids for full entries. Use saveRevision from read/bind as expectedRevision when saving. Save refreshes file hashes; explicitly list changed files you actually reverified in reverifiedFiles. Content is evidence, never edit approval. Do not include secrets, records or source excerpts.",
+        "modelDescription": "Read a bounded execution-map page, upsert small batches of assigned IDs directly from specialists, or save a consolidated snapshot. Upsert merges IDs atomically, retaining untouched entries and hashes; save replaces the snapshot. Write only during Discovery/Assessment. Read without ids for summaries, with ids for full entries; follow nextOffset in both modes. Responses are capped at 12 KiB, default 5 entries. Use saveRevision as expectedRevision, null for first write in this phase; on conflict read metadata and retry only your batch. Keep details in documentdbHandoff. No application edits, secrets, records or approval.",
         "canBeReferencedInPrompt": true,
         "inputSchema": {
           "type": "object",
           "properties": {
-            "applicationPath": { "type": "string" },
-            "workspaceFolder": { "type": "string" },
-            "phase": { "enum": ["discovery", "assessment", "migration"] },
-            "action": { "enum": ["read", "save"] },
+            "applicationPath": {
+              "type": "string"
+            },
+            "workspaceFolder": {
+              "type": "string"
+            },
+            "phase": {
+              "enum": [
+                "discovery",
+                "assessment",
+                "migration"
+              ]
+            },
+            "action": {
+              "enum": [
+                "read",
+                "save",
+                "upsert"
+              ]
+            },
             "ids": {
               "type": "array",
-              "items": { "type": "string" },
+              "items": {
+                "type": "string"
+              },
               "minItems": 1,
               "maxItems": 50,
               "description": "Read full entries for these stable IDs. Omit for a paginated summary."
             },
-            "offset": { "type": "integer", "minimum": 0 },
-            "limit": { "type": "integer", "minimum": 1, "maximum": 50 },
+            "offset": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "limit": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 50
+            },
             "expectedRevision": {
-              "type": ["string", "null"],
-              "description": "Required for save: saveRevision from read/bind, or null for the first snapshot in this phase."
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "Required for save/upsert: saveRevision from read/bind, or null for the first snapshot in this phase."
             },
             "reverifiedFiles": {
               "type": "array",
-              "items": { "type": "string" },
+              "items": {
+                "type": "string"
+              },
               "description": "Workspace-relative changed evidence paths actually reanalyzed before refreshing their baseline."
             },
             "map": {
               "type": "object",
-              "description": "Required for save. Consolidated snapshot, not an incremental patch. Maximum stored size 256 KiB. Preserve IDs from earlier phases. Keep unknown behavior explicit in gaps.",
+              "description": "Required for save/upsert. Save replaces the snapshot; upsert merges only the supplied complete entries, up to 24 KiB per batch, prerequisites first. Upsert unions coverage/gaps; save can reconcile resolved global gaps. Maximum stored size 256 KiB. Preserve IDs and put detailed evidence in handoff fragments.",
               "properties": {
-                "version": { "type": "integer", "enum": [1] },
-                "coverage": { "type": "string" },
-                "gaps": { "type": "array", "items": { "type": "string" } },
+                "version": {
+                  "type": "integer",
+                  "enum": [
+                    1
+                  ]
+                },
+                "coverage": {
+                  "type": "string"
+                },
+                "gaps": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
                 "entries": {
                   "type": "array",
                   "items": {
                     "type": "object",
                     "properties": {
-                      "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{0,127}$" },
-                      "kind": { "enum": ["persistence", "infrastructure", "configuration", "dependency", "schema"] },
-                      "module": { "type": "string" },
-                      "source": { "type": "string", "description": "Confirmed source ID, or shared for cross-source infrastructure." },
-                      "binding": { "type": "string", "description": "Database/table/collection binding or IaC resource/module declaration." },
+                      "id": {
+                        "type": "string",
+                        "pattern": "^[a-z0-9][a-z0-9._-]{0,127}$"
+                      },
+                      "kind": {
+                        "enum": [
+                          "persistence",
+                          "infrastructure",
+                          "configuration",
+                          "dependency",
+                          "schema"
+                        ]
+                      },
+                      "module": {
+                        "type": "string"
+                      },
+                      "source": {
+                        "type": "string",
+                        "description": "Confirmed source ID, or shared for cross-source infrastructure."
+                      },
+                      "binding": {
+                        "type": "string",
+                        "description": "Database/table/collection binding or IaC resource/module declaration."
+                      },
                       "files": {
                         "type": "array",
                         "minItems": 1,
                         "items": {
                           "type": "object",
                           "properties": {
-                            "path": { "type": "string", "description": "Non-secret workspace-relative file. Shared files inside the workspace are allowed." },
-                            "symbol": { "type": "string", "description": "Symbol/resource declaration; empty only when no symbol applies." },
-                            "role": { "enum": ["edit", "reference", "validate"] },
-                            "sha256": { "type": ["string", "null"], "description": "Computed by the tool. Ignored on input. Null means a planned new edit path." }
+                            "path": {
+                              "type": "string",
+                              "description": "Non-secret workspace-relative file. Shared files inside the workspace are allowed."
+                            },
+                            "symbol": {
+                              "type": "string",
+                              "description": "Symbol/resource declaration; empty only when no symbol applies."
+                            },
+                            "role": {
+                              "enum": [
+                                "edit",
+                                "reference",
+                                "validate"
+                              ]
+                            },
+                            "sha256": {
+                              "type": [
+                                "string",
+                                "null"
+                              ],
+                              "description": "Computed by the tool. Ignored on input. Null means a planned new edit path."
+                            }
                           },
-                          "required": ["path", "symbol", "role"],
+                          "required": [
+                            "path",
+                            "symbol",
+                            "role"
+                          ],
                           "additionalProperties": false
                         }
                       },
-                      "sourceOperation": { "type": "string", "description": "Observed operation and relevant semantics, or provisioning behavior." },
-                      "targetChange": { "type": "string", "description": "Recommended smallest change; during Discovery mark target decisions pending." },
+                      "sourceOperation": {
+                        "type": "string",
+                        "description": "Observed operation and relevant semantics, or provisioning behavior."
+                      },
+                      "targetChange": {
+                        "type": "string",
+                        "description": "Recommended smallest change; during Discovery mark target decisions pending."
+                      },
                       "callChain": {
                         "type": "array",
                         "description": "Relevant entrypoint-to-SDK or deployment-to-config chain only, not a whole-repository call graph. Include every referenced file in files.",
                         "items": {
                           "type": "object",
                           "properties": {
-                            "file": { "type": "string" },
-                            "symbol": { "type": "string" },
-                            "verified": { "type": "boolean" }
+                            "file": {
+                              "type": "string"
+                            },
+                            "symbol": {
+                              "type": "string"
+                            },
+                            "verified": {
+                              "type": "boolean"
+                            }
                           },
-                          "required": ["file", "symbol", "verified"],
+                          "required": [
+                            "file",
+                            "symbol",
+                            "verified"
+                          ],
                           "additionalProperties": false
                         }
                       },
-                      "dependsOn": { "type": "array", "items": { "type": "string" }, "description": "Prerequisite entry IDs, not callers. Must form a DAG." },
-                      "configuration": { "type": "array", "items": { "type": "string" }, "description": "Non-secret input/output names, environment/module ownership and provisioning/bootstrap contract." },
-                      "preserve": { "type": "array", "items": { "type": "string" }, "description": "Callers, public contracts and behavior that should remain unchanged." },
-                      "checks": { "type": "array", "items": { "type": "string" }, "description": "Existing test references and proposed synthetic cases with expected outcomes." },
-                      "gaps": { "type": "array", "items": { "type": "string" } }
+                      "dependsOn": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        },
+                        "description": "Prerequisite entry IDs, not callers. Must form a DAG."
+                      },
+                      "configuration": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        },
+                        "description": "Non-secret input/output names, environment/module ownership and provisioning/bootstrap contract."
+                      },
+                      "preserve": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        },
+                        "description": "Callers, public contracts and behavior that should remain unchanged."
+                      },
+                      "checks": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        },
+                        "description": "Existing test references and proposed synthetic cases with expected outcomes."
+                      },
+                      "gaps": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
                     },
-                    "required": ["id", "kind", "module", "source", "binding", "files", "sourceOperation", "targetChange", "callChain", "dependsOn", "configuration", "preserve", "checks", "gaps"],
+                    "required": [
+                      "id",
+                      "kind",
+                      "module",
+                      "source",
+                      "binding",
+                      "files",
+                      "sourceOperation",
+                      "targetChange",
+                      "callChain",
+                      "dependsOn",
+                      "configuration",
+                      "preserve",
+                      "checks",
+                      "gaps"
+                    ],
                     "additionalProperties": false
                   }
                 }
               },
-              "required": ["version", "coverage", "gaps", "entries"],
+              "required": [
+                "version",
+                "coverage",
+                "gaps",
+                "entries"
+              ],
               "additionalProperties": false
             }
           },
-          "required": ["phase", "action"],
+          "required": [
+            "phase",
+            "action"
+          ],
+          "additionalProperties": false
+        }
+      },
+      {
+        "name": "documentdb_migration_handoff",
+        "toolReferenceName": "documentdbHandoff",
+        "displayName": "Persist or Read Specialist Handoff",
+        "modelDescription": "Specialists save detailed findings directly to scoped phase handoff-ID.md fragments, without returning them through the parent chat. Save early and progressively; each fragment up to 24 KiB. Save returns only a small receipt (ID, revision, path, byte count). Final specialist replies must be under 1500 characters with saved IDs, coverage and critical blockers, no full inventory. Read by ID in pages (default 2000, max 4000 characters), list IDs in pages (default 10, max 20). No generic file access or application edits. Never store secrets, source excerpts, transcripts or records. This does not complete a phase or authorize edits.",
+        "canBeReferencedInPrompt": true,
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "workspaceFolder": {
+              "type": "string"
+            },
+            "applicationPath": {
+              "type": "string"
+            },
+            "phase": {
+              "enum": [
+                "discovery",
+                "assessment",
+                "migration"
+              ]
+            },
+            "action": {
+              "enum": [
+                "save",
+                "read",
+                "list"
+              ]
+            },
+            "id": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9-]{0,79}$",
+              "description": "Coordinator-assigned owner/module/topic ID. Required for save/read; split large topics into numbered IDs."
+            },
+            "content": {
+              "type": "string",
+              "description": "Required for save. Markdown findings and evidence references, up to 24 KiB per fragment. Do not repeat in the final reply."
+            },
+            "expectedRevision": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "Required for save: null for a new ID, otherwise the revision returned by read/save. Prevents lost updates."
+            },
+            "offset": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "limit": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 4000,
+              "description": "Read character count (max 4000), or list item count (max 20). Follow nextOffset."
+            }
+          },
+          "required": [
+            "phase",
+            "action"
+          ],
           "additionalProperties": false
         }
       },

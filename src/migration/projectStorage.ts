@@ -17,6 +17,12 @@ export interface ScopedProject {
     discoveredSources?: string[];
 }
 
+export function sourceBlockReason(project: ScopedProject, phase: Phase): string | undefined {
+    return phase !== 'discovery' && project.discoveredSources?.length === 0
+        ? 'No supported source found'
+        : undefined;
+}
+
 export function isPhase(value: unknown): value is Phase {
     return phases.some(phase => phase === value);
 }
@@ -213,7 +219,7 @@ export async function listScopedProjects(workspace: string) {
 export type ReportKind = 'discovery' | 'assessment' | 'blockers' | 'schema' | 'validation' | 'memory';
 const legacyArtifact = /^(?:(?:discovery|assessment|validation)(?:-complete)?|blockers|schema|memory)-[a-f0-9]{64}\.(?:md|json|js)$/u;
 const legacyReport = /^((?:discovery|assessment|validation)(?:-complete)?|blockers|schema|memory)-([a-f0-9]{64})\.md$/u;
-const currentArtifact = /^(?:(?:(?:discovery|assessment|validation)(?:-complete)?|blockers|schema|memory)\.md|migration-map\.json|schema-current-[a-f0-9]{64}\.(?:json|js|md))$/u;
+const currentArtifact = /^(?:(?:(?:discovery|assessment|validation)(?:-complete)?|blockers|schema|memory)\.md|handoff-[a-z0-9][a-z0-9-]{0,79}\.md|migration-map\.json|schema-current-[a-f0-9]{64}\.(?:json|js|md))$/u;
 
 async function artifactExists(file: string): Promise<boolean> {
     try {

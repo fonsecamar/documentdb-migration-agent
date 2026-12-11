@@ -4,7 +4,7 @@ import * as vscode from 'vscode';
 import { migrationRegistry } from './catalog';
 import { git } from './git';
 import { loadMigrationMap } from './migrationMap';
-import { ensureProjectIgnored, finalPhaseReports, inspectScopedProject, isPhaseComplete, openScopedProject, Phase, phaseFiles, phases, projectRoot } from './projectStorage';
+import { ensureProjectIgnored, finalPhaseReports, inspectScopedProject, isPhaseComplete, openScopedProject, Phase, phaseFiles, phases, projectRoot, ScopedProject, sourceBlockReason } from './projectStorage';
 import { migrationChatResource, resolveApplicationFolder } from './toolUtils';
 export { migrationChatResource, resolveApplicationFolder } from './toolUtils';
 
@@ -12,7 +12,7 @@ const agent = 'DocumentDB Migration';
 const capabilitiesTool = 'documentdb_migration_capabilities';
 const coordinatorTools = [
     capabilitiesTool, 'documentdb_migration_code_protection',
-    'documentdb_migration_bind', 'documentdb_migration_report', 'documentdb_migration_map'
+    'documentdb_migration_bind', 'documentdb_migration_report', 'documentdb_migration_map', 'documentdb_migration_handoff'
 ];
 export const manageChatModels = () => vscode.commands.executeCommand('workbench.action.chat.manage');
 
@@ -105,12 +105,18 @@ function migrationChatTools(): string[] {
     return coordinatorTools;
 }
 
-export async function requirePreviousPhases(scoped: { exists: boolean; directory: string }, phase: Phase): Promise<void> {
+export async function requirePreviousPhases(scoped: { exists: boolean; directory: string; project: ScopedProject }, phase: Phase): Promise<void> {
     for (const previous of phases.slice(0, phases.indexOf(phase))) {
         if (!scoped.exists || !await isPhaseComplete(scoped.directory, previous)) {
             throw new Error(`Complete ${previous} in the DocumentDB Migration Explorer before starting ${phase}.`);
         }
+        if (previous === 'discovery') { requireSupportedSource(scoped.project, phase); }
     }
+}
+
+export function requireSupportedSource(project: ScopedProject, phase: Phase): void {
+    const reason = sourceBlockReason(project, phase);
+    if (reason) { throw new Error(`${reason}. Review the Discovery report before starting ${phase}.`); }
 }
 
 export function openMigrationChat(uri?: vscode.Uri, sourceOrSelection?: string | readonly vscode.Uri[], phase: Phase = 'discovery',
@@ -172,7 +178,7 @@ export function openMigrationChat(uri?: vscode.Uri, sourceOrSelection?: string |
         if (!scoped.exists || scoped.needsRepair) { refresh?.(); }
         const files = (await Promise.all(phases.slice(0, phases.indexOf(phase) + 1).map(async step => {
             const candidates = await Promise.all((await phaseFiles(directory, step)).filter(file => file.endsWith('.md') &&
-                !path.basename(file).startsWith('schema-current-'))
+                !/^(?:schema-current-|handoff-)/u.test(path.basename(file)))
                 .map(async file => ({ file, time: (await stat(file)).mtimeMs })));
             const isFinal = (file: string) => /-complete(?:-|\.md$)/u.test(path.basename(file));
             return candidates.sort((left, right) => Number(isFinal(right.file)) -
@@ -189,7 +195,7 @@ export function openMigrationChat(uri?: vscode.Uri, sourceOrSelection?: string |
             ? `Source database: ${selectedSource === 'auto' ? 'Detect automatically' : sourceLabel(selectedSource)}`
             : sources === undefined
                 ? `Source databases: Reuse the confirmed sources in the attached Discovery report.${selectedSource === 'auto' ? '' : ` Initial selection: ${sourceLabel(selectedSource)}.`}`
-                : `Source databases confirmed by Discovery: ${sources.map(sourceLabel).join(', ') || 'None confirmed; review the Discovery findings.'}`;
+                : `Source databases confirmed by Discovery: ${sources.map(sourceLabel).join(', ')}`;
         const modelGuidance = vscode.workspace.getConfiguration('documentdb-migrator.chat').get<string>('modelMode') === 'external'
             ? '\n\nUse the model selected in VS Code Chat.' : '';
         await vscode.commands.executeCommand('workbench.action.chat.open', {
@@ -200,6 +206,7 @@ export function openMigrationChat(uri?: vscode.Uri, sourceOrSelection?: string |
                 `Workspace: ${JSON.stringify(folder.name)}\nApplication folder: ${JSON.stringify(project.applicationPath)}${project.applicationPath === '.' ? ' (workspace root)' : ''}\n${sourceLine}`,
                 phasePrompts[phase],
                 mapGuidance,
+                'Specialists must persist detailed findings directly using documentdbHandoff (24 KiB fragments) and map upsert batches; return only a receipt under 1500 characters. Read handoffs by ID and page only when needed; never relay full inventories through the coordinator.',
                 `Code protection: ${protection.guidance}`
             ].join('\n\n') + modelGuidance,
             ...(files.length ? { attachFiles: files } : {}),

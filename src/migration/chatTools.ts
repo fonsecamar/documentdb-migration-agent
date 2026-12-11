@@ -3,9 +3,10 @@ import * as path from 'node:path';
 import * as vscode from 'vscode';
 import { detectSdkMarkers, migrationRegistry } from './catalog';
 import { loadMigrationMap, MapSelection, readMigrationMap, saveMigrationMap } from './migrationMap';
-import { bindMigrationChat, checkCodeProtection, manageChatModels, requirePreviousPhases, resolveApplicationFolder } from './migrationChat';
+import { bindMigrationChat, checkCodeProtection, manageChatModels, requirePreviousPhases, requireSupportedSource, resolveApplicationFolder } from './migrationChat';
 import { completionReport, ensureProjectIgnored, inspectScopedProject, isPhase, openScopedProject, Phase, ReportKind, savePhaseReport } from './projectStorage';
 import { readToolFile as readFile, registerMigrationTool as register, workspaceFolder } from './toolUtils';
+import { accessHandoff, HandoffInput } from './handoffStorage';
 
 interface ApplicationScope {
     workspaceFolder?: string;
@@ -17,7 +18,7 @@ interface SourceInput extends ApplicationScope {
 }
 
 interface MapToolInput extends ApplicationScope, MapSelection {
-    action: 'read' | 'save';
+    action: 'read' | 'save' | 'upsert';
     phase: Phase;
     map?: unknown;
     expectedRevision?: string | null;
@@ -108,7 +109,7 @@ export function registerMigrationTools(context: vscode.ExtensionContext, refresh
     });
 
     register<MapToolInput>(context, 'documentdb_migration_map', async (input, token, chatToken) => {
-        if (!isPhase(input.phase) || !['read', 'save'].includes(input.action)) { throw new Error('Provide a map action and valid phase.'); }
+        if (!isPhase(input.phase) || !['read', 'save', 'upsert'].includes(input.action)) { throw new Error('Provide a map action and valid phase.'); }
         const folder = workspaceFolder(input.workspaceFolder);
         const application = await resolveApplicationFolder(folder, input.applicationPath ?? '.');
         if (input.phase !== 'discovery') {
@@ -116,12 +117,12 @@ export function registerMigrationTools(context: vscode.ExtensionContext, refresh
         }
         const { project, directory } = await projectForTool(folder, application, chatToken);
         if (token.isCancellationRequested) { throw new vscode.CancellationError(); }
-        if (input.action === 'save') {
+        if (input.action !== 'read') {
             if (input.phase === 'migration' || (input.expectedRevision !== null && typeof input.expectedRevision !== 'string')) {
                 throw new Error('Save only Discovery or Assessment maps with expectedRevision (null for the first snapshot in that phase).');
             }
             const saved = await saveMigrationMap(folder.uri.fsPath, directory, project.applicationPath,
-                input.phase, input.map, input.expectedRevision, input.reverifiedFiles);
+                input.phase, input.map, input.expectedRevision, input.reverifiedFiles, input.action === 'upsert');
             refresh?.();
             return saved;
         }
@@ -131,6 +132,20 @@ export function registerMigrationTools(context: vscode.ExtensionContext, refresh
         }
         return { available: true, ...await readMigrationMap(folder.uri.fsPath, map, input),
             saveRevision: map.phase === input.phase ? map.revision : null };
+    });
+
+    register<ApplicationScope & HandoffInput>(context, 'documentdb_migration_handoff', async (input, token, chatToken) => {
+        if (!isPhase(input.phase)) { throw new Error('Provide a valid handoff phase.'); }
+        const folder = workspaceFolder(input.workspaceFolder);
+        const application = await resolveApplicationFolder(folder, input.applicationPath ?? '.');
+        if (input.phase !== 'discovery') {
+            await requirePreviousPhases(await inspectScopedProject(folder.uri.fsPath, application.fsPath), input.phase);
+        }
+        const { directory } = await projectForTool(folder, application, chatToken);
+        if (token.isCancellationRequested) { throw new vscode.CancellationError(); }
+        const handoff = await accessHandoff(directory, input);
+        if (input.action === 'save') { refresh?.(); }
+        return handoff;
     });
 
     register<ApplicationScope & { report: string; phase?: Phase; complete?: boolean; kind: ReportKind; discoveredSources?: string[] }>(
@@ -157,6 +172,7 @@ export function registerMigrationTools(context: vscode.ExtensionContext, refresh
         const application = await resolveApplicationFolder(folder, input.applicationPath ?? '.');
         if (token.isCancellationRequested) { throw new vscode.CancellationError(); }
         const { directory, project } = await projectForTool(folder, application, chatToken);
+        if (input.complete) { requireSupportedSource(project, phase); }
         if (phase === 'assessment' && input.complete) {
             const map = await loadMigrationMap(directory, project.applicationPath, phase);
             if (map?.phase !== 'assessment') {

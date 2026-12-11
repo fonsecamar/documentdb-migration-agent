@@ -2,7 +2,7 @@ import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
-import { openScopedProject } from '../../migration/projectStorage';
+import { openScopedProject, savePhaseReport } from '../../migration/projectStorage';
 import { ProjectExplorerProvider } from '../ProjectExplorerProvider';
 
 jest.mock('vscode', () => ({
@@ -47,6 +47,32 @@ test('exposes chat actions on unlocked phases and keeps only artifacts under exp
             expect(host.commands.executeCommand).toHaveBeenLastCalledWith(
                 'documentdb-migrator.migrateFolder', vscode.Uri.file(app), 'auto', 'assessment', fresh);
         }
+    } finally {
+        await rm(root, { recursive: true, force: true });
+    }
+});
+
+test.each([
+    { sources: [], description: 'No supported source found', available: false },
+    { sources: ['cassandra'], description: 'Ready', available: true }
+])('uses confirmed sources $sources to gate Assessment and keeps Discovery visible', async ({ sources, description, available }) => {
+    const root = await mkdtemp(path.join(tmpdir(), 'documentdb-source-tree-'));
+    const host = jest.requireMock('vscode');
+    host.workspace.workspaceFolders = [{ uri: vscode.Uri.file(root), name: 'workspace' }];
+    try {
+        const { directory } = await openScopedProject(root, root);
+        await savePhaseReport(directory, 'discovery', 'discovery', 'Unsupported database stays out of scope.', true, sources);
+        const provider = new ProjectExplorerProvider();
+        const [project] = await provider.getChildren();
+        const [discovery, assessment, migration] = await provider.getChildren(project);
+        expect(discovery.description).toBe('Complete');
+        expect(await provider.getChildren(discovery)).toEqual([
+            expect.objectContaining({ label: 'discovery-complete.md' })
+        ]);
+        expect(assessment.description).toBe(description);
+        expect(Boolean(assessment.command)).toBe(available);
+        expect(migration.command).toBeUndefined();
+        expect(migration.description).toBe(available ? 'Locked' : description);
     } finally {
         await rm(root, { recursive: true, force: true });
     }

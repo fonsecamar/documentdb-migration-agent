@@ -1,6 +1,6 @@
 import * as path from 'node:path';
 import * as vscode from 'vscode';
-import { isPhaseComplete, listScopedProjects, Phase, phaseFiles, phases, projectRoot, ScopedProject } from '../migration/projectStorage';
+import { isPhaseComplete, listScopedProjects, Phase, phaseFiles, phases, projectRoot, ScopedProject, sourceBlockReason } from '../migration/projectStorage';
 
 type Scope = { workspace: vscode.WorkspaceFolder; project: ScopedProject; phase?: Phase };
 
@@ -56,12 +56,14 @@ export class ProjectExplorerProvider implements vscode.TreeDataProvider<ProjectT
         const completed = await Promise.all(phases.map(phase => isPhaseComplete(directory, phase)));
         return phases.map((phase, index) => {
             const label = phase[0].toUpperCase() + phase.slice(1);
-            const available = completed.slice(0, index).every(Boolean);
+            const sourceBlock = completed[0] ? sourceBlockReason(scope.project, phase) : undefined;
+            const available = !sourceBlock && completed.slice(0, index).every(Boolean);
             const node = new ProjectTreeItem(label, vscode.TreeItemCollapsibleState.Collapsed, { ...scope, phase });
             node.id = `${item.id}:${phase}`;
             node.iconPath = new vscode.ThemeIcon(!available ? 'lock' : completed[index] ? 'check' : 'comment-discussion');
-            node.description = !available ? 'Locked' : completed[index] ? 'Complete' : 'Ready';
-            node.tooltip = !available ? 'Complete the previous migration steps first.' : `Open ${label} in Chat`;
+            node.description = sourceBlock ?? (!available ? 'Locked' : completed[index] ? 'Complete' : 'Ready');
+            node.tooltip = sourceBlock ? `${sourceBlock}. Review the Discovery report.`
+                : !available ? 'Complete the previous migration steps first.' : `Open ${label} in Chat`;
             if (available) {
                 node.contextValue = 'migrationPhaseAvailable';
                 node.command = { command: 'documentdb-migrator.migrateFolder', title: `Open ${label}`,

@@ -36,6 +36,8 @@ You'll need VS Code Desktop 1.148 or later, a trusted local workspace containing
 
 Reports are saved in `.documentdb-migrator/` so you can revisit findings, blockers, and next steps. You can work on your current branch; a new Git branch is not required.
 
+If Discovery confirms no supported source, it still completes and its report remains available. Assessment and Migration stay locked with **No supported source found**. If the application also uses a supported source, only that source proceeds; unsupported databases remain documented and out of scope.
+
 ### Reusing analysis between phases
 
 Discovery seeds a structured `migration-map.json`; Assessment enriches the same stable operation and infrastructure IDs before saving its final proposal. The map is saved under `.documentdb-migrator/<application-scope>/<phase>/`, alongside the readable reports, and is visible in the Migration Explorer.
@@ -44,7 +46,11 @@ The map records workspace-relative files and symbols, distinguishes planned edit
 
 At phase startup the agent receives the map revision and reads summary pages or selected IDs through `documentdbMigrationMap`, independently of report attachments. File hashes identify changed, missing or newly created mapped files and affected dependent IDs; only that evidence and unresolved gaps need targeted reanalysis. Hashes do not prove exhaustive coverage or working behavior. Refreshing changed baselines requires explicitly identifying the files that were reverified.
 
-The readable Assessment proposal remains the approval surface. The map is not authorization to edit, and Migration still requires explicit approval in the current chat. Assessment snapshots remain unchanged during implementation; Migration reports track outcomes and Validation checks the same IDs. Older projects can recover a map from existing reports without restarting Discovery. Saves are consolidated snapshots with revision-conflict checks, limited to 256 KiB; reads default to 25 summary entries and support up to 50 entries per request.
+Specialists save detailed findings directly through `documentdbHandoff` into `handoff-<id>.md` fragments under the scoped phase folder, progressively rather than waiting until their final reply. Each fragment holds up to 24 KiB; save responses contain only receipts. Final specialist replies are instructed to stay under 1500 characters with artifact IDs, coverage and critical blockers. The coordinator and subsequent specialists read only relevant IDs and pages (2000 characters by default, maximum 4000), without needing generic file-read tools. Fragment files appear in Explorer but are not automatically attached to new phase chats.
+
+The readable Assessment proposal remains the approval surface. The map is not authorization to edit, and Migration still requires explicit approval in the current chat. Assessment snapshots remain unchanged during implementation; Migration reports track outcomes and Validation checks the same IDs. Older projects can recover a map from existing reports without restarting Discovery. Discovery and Application Plan can upsert assigned map IDs in batches up to 24 KiB, retaining unrelated entries and their hashes. Whole-map saves remain available for consolidation; both use revision-conflict checks. Maps are limited to 256 KiB; reads default to 5 entries, allow up to 50, and reduce page size to fit a 12 KiB response budget. Follow `nextOffset` for summaries and full-ID reads; oversized individual entries must move their detail into handoff fragments.
+
+Migration groups approved changes by owner and shared files, orders batches by their dependencies, and saves progress as batches finish. Independent batches can run in parallel; dependent batches consume saved results rather than repeating discovery. On resume, the agent checks saved outcomes before retrying unfinished work. When validation catches a failure, the agent reruns only the checks affected by the correction.
 
 ## Build from source
 

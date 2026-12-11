@@ -95,6 +95,52 @@ test('rejects maps exceeding the persisted size limit without creating a partial
     expect(await loadMigrationMap(directory, 'app', 'migration')).toBeUndefined();
 });
 
+test('upserts small batches without losing existing IDs or refreshing untouched stale evidence', async () => {
+    const first = await saveMigrationMap(root, directory, 'app', 'discovery', map(), null, [], true);
+    await writeFile(path.join(root, 'app', 'client.ts'), 'client');
+    await writeFile(path.join(root, 'app', 'repository.ts'), 'changed after first batch');
+    const batch = { ...map(), coverage: 'Client traced.', entries: [{
+        ...entry('orders-write'), dependsOn: ['orders-read'], callChain: [],
+        files: [{ path: 'app/client.ts', symbol: 'writeOrder', role: 'edit' as const }]
+    }] };
+    const second = await saveMigrationMap(root, directory, 'app', 'discovery', batch, first.revision, [], true);
+    expect(second.entryCount).toBe(2);
+    const loaded = (await loadMigrationMap(directory, 'app', 'discovery'))!;
+    expect(loaded.entries.map(entry => entry.id)).toEqual(['orders-read', 'orders-write']);
+    expect((await readMigrationMap(root, loaded, {})).freshness[0]).toMatchObject({
+        path: 'app/repository.ts', status: 'changed'
+    });
+    await expect(saveMigrationMap(root, directory, 'app', 'discovery', batch, first.revision, [], true)).rejects.toThrow('revision changed');
+    await saveMigrationMap(root, directory, 'app', 'assessment', batch, null, [], true);
+    expect((await loadMigrationMap(directory, 'app', 'assessment'))!.entries).toHaveLength(2);
+});
+
+test('reduces full-entry reads to the byte budget and paginates requested IDs without losing findings', async () => {
+    const input = map();
+    input.entries = ['one', 'two', 'three'].map(id => ({ ...entry(id), targetChange: 'x'.repeat(6500) }));
+    await saveMigrationMap(root, directory, 'app', 'assessment', input, null);
+    const loaded = (await loadMigrationMap(directory, 'app', 'migration'))!;
+    const first = await readMigrationMap(root, loaded, { ids: ['one', 'two', 'three'] });
+    expect(Buffer.byteLength(JSON.stringify(first))).toBeLessThanOrEqual(12 * 1024);
+    expect(first.entries).toHaveLength(1);
+    expect(first.nextOffset).toBe(1);
+    const second = await readMigrationMap(root, loaded, { ids: ['one', 'two', 'three'], offset: first.nextOffset! });
+    expect(second.entries[0].id).toBe('two');
+    expect(second.entries[0]).toHaveProperty('targetChange', 'x'.repeat(6500));
+});
+
+test('requires shared evidence to be reconciled across all referencing entries when upserting', async () => {
+    const input = { ...map(), entries: [entry('one'), entry('two')] };
+    const saved = await saveMigrationMap(root, directory, 'app', 'assessment', input, null);
+    await writeFile(path.join(root, 'app', 'repository.ts'), 'shared evidence changed');
+    await expect(saveMigrationMap(root, directory, 'app', 'assessment', { ...map(), entries: [entry('one')] },
+        saved.revision, ['app/repository.ts'], true)).rejects.toThrow('also affects two');
+    await saveMigrationMap(root, directory, 'app', 'assessment', input,
+        saved.revision, ['app/repository.ts'], true);
+    const loaded = (await loadMigrationMap(directory, 'app', 'assessment'))!;
+    expect(loaded.entries[0].files[0].sha256).toBe(loaded.entries[1].files[0].sha256);
+});
+
 test('reuses Discovery until Assessment saves its own map and rejects lost updates', async () => {
     const first = await saveMigrationMap(root, directory, 'app', 'discovery', map(), null);
     await saveMigrationMap(root, directory, 'app', 'assessment', map(), null);

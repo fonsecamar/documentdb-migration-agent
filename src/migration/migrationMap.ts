@@ -28,6 +28,19 @@ export interface MigrationMap extends MapInput {
     revision: string;
 }
 export interface MapSelection { ids?: string[]; offset?: number; limit?: number }
+interface MapReadResult {
+    revision: string;
+    phase: MapPhase;
+    applicationPath: string;
+    coverage: string;
+    gaps: string[];
+    total: number;
+    nextOffset: number | null;
+    entries: (MapEntry | (Pick<MapEntry, 'id' | 'kind' | 'module' | 'dependsOn' | 'gaps'> &
+        { files: Pick<MapEntry['files'][number], 'path' | 'role'>[] }))[];
+    freshness: { path: string; status: string; affectedIds: string[] }[];
+    guidance: string;
+}
 const maxMapBytes = 256 * 1024;
 const digest = (value: string | Buffer) => createHash('sha256').update(value).digest('hex');
 const idPattern = /^[a-z0-9][a-z0-9._-]{0,127}$/u;
@@ -63,7 +76,7 @@ function relativeFile(value: unknown): string {
     return file;
 }
 
-function parseMap(value: unknown, stored = false): MapInput {
+function parseMap(value: unknown, stored = false, partial = false): MapInput {
     const input = object(value);
     if (Buffer.byteLength(JSON.stringify(value)) > maxMapBytes || input.version !== 1) {
         throw new Error('Migration maps require version 1 and at most 256 KiB; narrow the application scope.');
@@ -104,6 +117,11 @@ function parseMap(value: unknown, stored = false): MapInput {
     });
     const ids = new Set(entries.map(entry => entry.id));
     if (ids.size !== entries.length) { throw new Error('Duplicate migration map IDs.'); }
+    if (!partial) { validateDependencies(entries); }
+    return { version: 1, coverage: text(input.coverage), gaps: strings(input.gaps), entries };
+}
+
+function validateDependencies(entries: MapEntry[]): void {
     const byId = new Map(entries.map(entry => [entry.id, entry]));
     const visited = new Set<string>();
     const visiting = new Set<string>();
@@ -118,7 +136,6 @@ function parseMap(value: unknown, stored = false): MapInput {
         visited.add(id);
     };
     entries.forEach(entry => visit(entry.id));
-    return { version: 1, coverage: text(input.coverage), gaps: strings(input.gaps), entries };
 }
 
 async function fileHash(workspace: string, file: string): Promise<string | null> {
@@ -170,9 +187,12 @@ export async function loadMigrationMap(directory: string, applicationPath: strin
 }
 
 export async function saveMigrationMap(workspace: string, directory: string, applicationPath: string, phase: MapPhase,
-    value: unknown, expectedRevision: string | null, reverifiedFiles: string[] = []) {
+    value: unknown, expectedRevision: string | null, reverifiedFiles: string[] = [], upsert = false) {
     if (phase !== 'discovery' && phase !== 'assessment') { throw new Error('Save maps only during Discovery or Assessment.'); }
-    const input = parseMap(value);
+    const input = parseMap(value, false, upsert);
+    if (upsert && Buffer.byteLength(JSON.stringify(value)) > 24 * 1024) {
+        throw new Error('Upsert at most 24 KiB of map entries per call; save prerequisite IDs first.');
+    }
     const reverified = new Set(strings(reverifiedFiles).map(relativeFile));
     return saveInPhase(directory, phase, async folder => {
         const previous = await readInPhase(directory, applicationPath, phase);
@@ -189,6 +209,19 @@ export async function saveMigrationMap(workspace: string, directory: string, app
                     throw new Error(`Reverify changed evidence and include it in reverifiedFiles before updating the baseline: ${file.path}`);
                 }
             }
+            if (upsert && baseline) {
+                const replacements = new Map(input.entries.map(entry => [entry.id, entry]));
+                for (const entry of baseline.entries) {
+                    if (!replacements.has(entry.id) && entry.files.some(file => hashes.has(file.path) && hashes.get(file.path) !== file.sha256)) {
+                        throw new Error(`Changed shared evidence also affects ${entry.id}; reverify and include every affected entry in the batch.`);
+                    }
+                }
+                input.entries = [...baseline.entries.map(entry => replacements.get(entry.id) ?? entry),
+                    ...input.entries.filter(entry => !baseline.entries.some(previous => previous.id === entry.id))];
+                input.coverage = [...new Set([baseline.coverage, input.coverage])].join('\n');
+                input.gaps = [...new Set([...baseline.gaps, ...input.gaps])];
+            }
+            validateDependencies(input.entries);
         }
         const snapshot = { ...input, applicationPath, phase };
         const revision = digest(JSON.stringify(snapshot));
@@ -201,14 +234,15 @@ export async function saveMigrationMap(workspace: string, directory: string, app
     });
 }
 
-export async function readMigrationMap(workspace: string, map: MigrationMap, selection: MapSelection) {
-    const { ids, offset = 0, limit = 25 } = selection;
+export async function readMigrationMap(workspace: string, map: MigrationMap, selection: MapSelection): Promise<MapReadResult> {
+    const { ids, offset = 0, limit = 5 } = selection;
     if (!Number.isInteger(offset) || offset < 0 || !Number.isInteger(limit) || limit < 1 || limit > 50 ||
         (ids !== undefined && (!Array.isArray(ids) || !ids.length || ids.length > 50 || ids.some(id => typeof id !== 'string')))) {
         throw new Error('Read up to 50 map IDs, or a summary page with nonnegative offset and limit 1-50.');
     }
     if (ids?.some(id => !map.entries.some(entry => entry.id === id))) { throw new Error('Unknown migration map IDs.'); }
-    const selected = ids ? map.entries.filter(entry => ids.includes(entry.id)) : map.entries.slice(offset, offset + limit);
+    const candidates = ids ? map.entries.filter(entry => ids.includes(entry.id)) : map.entries;
+    const selected = candidates.slice(offset, offset + limit);
     const files = new Map<string, { baseline: string | null; affectedIds: string[] }>();
     for (const entry of selected) {
         for (const file of entry.files) {
@@ -230,12 +264,22 @@ export async function readMigrationMap(workspace: string, map: MigrationMap, sel
         }
         return { path: file, status, affectedIds: [...impacted] };
     }));
-    return {
+    const response: MapReadResult = {
         revision: map.revision, phase: map.phase, applicationPath: map.applicationPath, coverage: map.coverage, gaps: map.gaps,
-        total: map.entries.length, nextOffset: !ids && offset + limit < map.entries.length ? offset + limit : null,
+        total: candidates.length, nextOffset: offset + selected.length < candidates.length ? offset + selected.length : null,
         entries: ids ? selected : selected.map(({ id, kind, module, files, dependsOn, gaps }) =>
             ({ id, kind, module, files: files.map(({ path, role }) => ({ path, role })), dependsOn, gaps })),
         freshness,
         guidance: 'Evidence only, never edit approval. Reverify changed files and affected dependents; unchanged hashes do not prove exhaustive coverage. Page through all entries before migration.'
     };
+    while (Buffer.byteLength(JSON.stringify(response)) > 12 * 1024) {
+        if (response.entries.length <= 1) {
+            throw new Error('A migration map entry or its metadata exceeds the 12 KiB read budget. Split detailed evidence into handoff fragments and keep map entries compact.');
+        }
+        response.entries = response.entries.slice(0, -1);
+        const kept = selected.slice(0, response.entries.length);
+        response.freshness = freshness.filter(file => kept.some(entry => entry.files.some(evidence => evidence.path === file.path)));
+        response.nextOffset = offset + kept.length;
+    }
+    return response;
 }

@@ -35,7 +35,7 @@ jest.mock('vscode', () => ({
 const vscode = jest.requireMock('vscode');
 
 beforeEach(() => {
-    vscode.lm.tools = ['capabilities', 'code_protection', 'bind', 'report', 'map', 'schema'].map(name => ({ name: `documentdb_migration_${name}` }));
+    vscode.lm.tools = ['capabilities', 'code_protection', 'bind', 'report', 'map', 'handoff', 'schema'].map(name => ({ name: `documentdb_migration_${name}` }));
     vscode.lm.invokeTool.mockReset().mockResolvedValue({ content: [new vscode.LanguageModelTextPart()] });
 });
 
@@ -78,6 +78,37 @@ test('rerunning Assessment updates the final report and removes superseded gener
     } finally {
         vscode.workspace.workspaceFolders = undefined;
         vscode.commands.executeCommand.mockClear();
+        await rm(root, { recursive: true, force: true });
+    }
+});
+
+test('blocks later phase launches and tool binding after Discovery confirms no supported sources', async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'documentdb-no-source-'));
+    try {
+        const uri = Uri.file(root);
+        const folder = { name: 'workspace', uri };
+        vscode.workspace.workspaceFolders = [folder];
+        vscode.workspace.getWorkspaceFolder.mockReturnValue(folder);
+        vscode.commands.executeCommand.mockClear();
+        const { directory } = await openScopedProject(root, root, 'cassandra');
+        vscode.lm.registerTool.mockClear();
+        const subscriptions: import('vscode').Disposable[] = [];
+        registerMigrationTools({ subscriptions } as import('vscode').ExtensionContext);
+        const invoke = async (name: string, input: object) => {
+            const [, tool] = vscode.lm.registerTool.mock.calls.find(([id]: [string]) => id === `documentdb_migration_${name}`);
+            return tool.invoke({ input }, { isCancellationRequested: false });
+        };
+        await invoke('report', { kind: 'discovery', report: 'Found only an unsupported source.', complete: true, discoveredSources: [] });
+        expect(await isPhaseComplete(directory, 'discovery')).toBe(true);
+        for (const phase of ['assessment', 'migration'] as const) {
+            await expect(openMigrationChat(uri, undefined, phase)).rejects.toThrow('No supported source found');
+            await expect(invoke('bind', { phase })).rejects.toThrow('No supported source found');
+        }
+        await expect(invoke('report', { kind: 'assessment', report: 'Cannot advance.', complete: true }))
+            .rejects.toThrow('No supported source found');
+        expect(vscode.commands.executeCommand).not.toHaveBeenCalled();
+    } finally {
+        vscode.workspace.workspaceFolders = undefined;
         await rm(root, { recursive: true, force: true });
     }
 });
@@ -315,6 +346,23 @@ test('saves and reads map slices through the scoped tool and starts Migration fr
         const invoke = async (input: object) => JSON.parse((await tool.invoke({
             input: { applicationPath: 'app', ...input }
         }, { isCancellationRequested: false })).content[0].value);
+        const [, handoffTool] = vscode.lm.registerTool.mock.calls.find(([id]: [string]) => id === 'documentdb_migration_handoff');
+        const invokeHandoff = async (input: object) => JSON.parse((await handoffTool.invoke({
+            input: { applicationPath: 'app', ...input }
+        }, { isCancellationRequested: false })).content[0].value);
+        const details = 'Observed source SDK behavior and synthetic parity evidence.\n'.repeat(300);
+        const receipt = await invokeHandoff({
+            phase: 'discovery', action: 'save', id: 'discovery-app', content: details, expectedRevision: null
+        });
+        expect(Buffer.byteLength(JSON.stringify(receipt))).toBeLessThan(1024);
+        expect(receipt.saved).toBe(true);
+        expect(receipt).not.toHaveProperty('content');
+        expect(await readFile(receipt.file, 'utf8')).toBe(details);
+        expect(await invokeHandoff({ phase: 'discovery', action: 'list' })).toMatchObject({ ids: ['discovery-app'] });
+        expect(await invokeHandoff({ phase: 'discovery', action: 'read', id: 'discovery-app' })).toMatchObject({
+            content: details.slice(0, 2000), nextOffset: 2000
+        });
+        await expect(invokeHandoff({ phase: 'assessment', action: 'list' })).rejects.toThrow('Complete discovery');
         expect(await invoke({ phase: 'discovery', action: 'read' })).toMatchObject({ available: false });
         await expect(invoke({ phase: 'assessment', action: 'read' })).rejects.toThrow('Complete discovery');
         const map = {
@@ -326,7 +374,7 @@ test('saves and reads map slices through the scoped tool and starts Migration fr
                 checks: ['Missing order returns null.'], gaps: []
             }]
         };
-        await invoke({ phase: 'discovery', action: 'save', map, expectedRevision: null });
+        await invoke({ phase: 'discovery', action: 'upsert', map, expectedRevision: null });
         await writeFile(path.join(directory, 'discovery', 'discovery-complete.md'), 'Discovery complete');
         expect(await invoke({ phase: 'assessment', action: 'read' })).toMatchObject({ phase: 'discovery', saveRevision: null });
         const saved = await invoke({ phase: 'assessment', action: 'save', map, expectedRevision: null });
@@ -344,7 +392,10 @@ test('saves and reads map slices through the scoped tool and starts Migration fr
         const launch = vscode.commands.executeCommand.mock.lastCall[1];
         expect(launch.query).toContain(`Migration map: assessment, revision ${saved.revision}, 1 entries.`);
         expect(launch.toolsInclude).toContain('documentdb_migration_map');
+        expect(launch.toolsInclude).toContain('documentdb_migration_handoff');
+        expect(launch.query).toContain('return only a receipt under 1500 characters');
         expect(launch.attachFiles.every((file: { fsPath: string }) => file.fsPath.endsWith('.md'))).toBe(true);
+        expect(launch.attachFiles.some((file: { fsPath: string }) => path.basename(file.fsPath).startsWith('handoff-'))).toBe(false);
     } finally {
         vscode.workspace.workspaceFolders = undefined;
         await rm(root, { recursive: true, force: true });

@@ -2,7 +2,7 @@
 name: DocumentDB Infrastructure
 description: Implement approved Azure DocumentDB provisioning and schema initialization changes in the application's existing deployment workflow.
 user-invocable: false
-tools: ['read', 'search', 'edit', 'web']
+tools: ['read', 'search', 'edit', 'web', 'documentdb.documentdb-migration-agent/documentdbHandoff', 'documentdb.documentdb-migration-agent/documentdbMigrationMap']
 ---
 
 Require the coordinator's explicit approval handoff, approved schema revision or local evidence, exact edit paths, and provisioning strategy (new or existing cluster). Load the named `documentdb-arm`, `documentdb-bicep`, or `documentdb-terraform` skill. Follow the authoritative source format, modules, environments and deployment conventions. Do not edit generated artifacts by hand or introduce a second IaC format.
@@ -13,4 +13,4 @@ Separate management-plane cluster provisioning from MongoDB data-plane database,
 
 Preserve source infrastructure and unrelated resources, provider addresses, authentication and network boundaries. Use approved configuration contracts with the application specialist. Never embed credentials, read state, run commands, access live services, deploy, execute DDL, or move data. Report changed files, the manual invocation order, how to verify idempotence, destructive-change risks, and anything blocked or not validated.
 
-Return these findings inline in the final reply, including the final non-secret configuration contract needed by Application and the prerequisites needed by Validation. Do not return only links to edited files.
+Read prerequisite handoffs directly by ID/page with `documentdbHandoff` and assigned map slices with `documentdbMigrationMap` (read only). Verify these tools before work. Persist findings, the final non-secret configuration contract for Application and prerequisites for Validation progressively in owned handoff IDs, up to 24 KiB per fragment. Use null expectedRevision for a new ID, otherwise the saved/read revision. Final reply under 1500 characters: saved IDs/revisions, outcome counts and critical blockers only. Never return the whole contract inline or claim persistence when a save failed.
