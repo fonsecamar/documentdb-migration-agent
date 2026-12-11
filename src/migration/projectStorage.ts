@@ -213,7 +213,7 @@ export async function listScopedProjects(workspace: string) {
 export type ReportKind = 'discovery' | 'assessment' | 'blockers' | 'schema' | 'validation' | 'memory';
 const legacyArtifact = /^(?:(?:discovery|assessment|validation)(?:-complete)?|blockers|schema|memory)-[a-f0-9]{64}\.(?:md|json|js)$/u;
 const legacyReport = /^((?:discovery|assessment|validation)(?:-complete)?|blockers|schema|memory)-([a-f0-9]{64})\.md$/u;
-const currentArtifact = /^(?:(?:(?:discovery|assessment|validation)(?:-complete)?|blockers|schema|memory)\.md|schema-current-[a-f0-9]{64}\.(?:json|js|md))$/u;
+const currentArtifact = /^(?:(?:(?:discovery|assessment|validation)(?:-complete)?|blockers|schema|memory)\.md|migration-map\.json|schema-current-[a-f0-9]{64}\.(?:json|js|md))$/u;
 
 async function artifactExists(file: string): Promise<boolean> {
     try {
@@ -225,7 +225,7 @@ async function artifactExists(file: string): Promise<boolean> {
     }
 }
 
-async function replaceArtifact(file: string, contents: string): Promise<void> {
+export async function replaceArtifact(file: string, contents: string): Promise<void> {
     if (await artifactExists(file) && await readFile(file, 'utf8') === contents) { return; }
     const temporary = `${file}.${randomUUID()}.tmp`;
     await writeFile(temporary, contents, { flag: 'wx' });
@@ -235,7 +235,7 @@ async function replaceArtifact(file: string, contents: string): Promise<void> {
 
 const pendingSaves = new Map<string, Promise<unknown>>();
 
-async function saveInPhase<T>(directory: string, phase: Phase, save: (folder: string) => Promise<T>): Promise<T> {
+export async function saveInPhase<T>(directory: string, phase: Phase, save: (folder: string) => Promise<T>): Promise<T> {
     const folder = path.join(directory, phase);
     const pending = (pendingSaves.get(folder) ?? Promise.resolve()).then(async () => {
         await checkedDirectory(path.dirname(directory), false);

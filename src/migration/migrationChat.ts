@@ -3,6 +3,7 @@ import * as path from 'node:path';
 import * as vscode from 'vscode';
 import { migrationRegistry } from './catalog';
 import { git } from './git';
+import { loadMigrationMap } from './migrationMap';
 import { ensureProjectIgnored, finalPhaseReports, inspectScopedProject, isPhaseComplete, openScopedProject, Phase, phaseFiles, phases, projectRoot } from './projectStorage';
 
 const agent = 'DocumentDB Migration';
@@ -10,7 +11,7 @@ const capabilitiesTool = 'documentdb_migration_capabilities';
 const schemaTool = 'documentdb_migration_schema';
 const coordinatorTools = [
     capabilitiesTool, 'documentdb_migration_code_protection',
-    'documentdb_migration_bind', 'documentdb_migration_report'
+    'documentdb_migration_bind', 'documentdb_migration_report', 'documentdb_migration_map'
 ];
 export const manageChatModels = () => vscode.commands.executeCommand('workbench.action.chat.manage');
 
@@ -205,6 +206,10 @@ export function openMigrationChat(uri?: vscode.Uri, sourceOrSelection?: string |
         const phaseName = phase[0].toUpperCase() + phase.slice(1);
         const sourceLabel = (id: string) => migrationRegistry.capabilities().sources.find(source => source.id === id)?.label ?? id;
         const sources = project.discoveredSources;
+        const map = await loadMigrationMap(directory, project.applicationPath, phase);
+        const mapGuidance = map
+            ? `Migration map: ${map.phase}, revision ${map.revision}, ${map.entries.length} entries. Use documentdbMigrationMap to read summary pages and freshness, then only the IDs needed for each specialist. Do not rediscover covered paths.`
+            : 'Migration map: not available. Reuse attached reports and prior findings to build the structured map during Discovery or Assessment; investigate only missing evidence.';
         const sourceLine = phase === 'discovery'
             ? `Source database: ${selectedSource === 'auto' ? 'Detect automatically' : sourceLabel(selectedSource)}`
             : sources === undefined
@@ -219,6 +224,7 @@ export function openMigrationChat(uri?: vscode.Uri, sourceOrSelection?: string |
                 `Start ${phaseName} for my Azure DocumentDB migration. Do not move any data.`,
                 `Workspace: ${JSON.stringify(folder.name)}\nApplication folder: ${JSON.stringify(project.applicationPath)}${project.applicationPath === '.' ? ' (workspace root)' : ''}\n${sourceLine}`,
                 phasePrompts[phase],
+                mapGuidance,
                 `Code protection: ${protection.guidance}`
             ].join('\n\n') + modelGuidance,
             ...(files.length ? { attachFiles: files } : {}),

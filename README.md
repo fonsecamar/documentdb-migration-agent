@@ -36,6 +36,16 @@ You'll need VS Code Desktop 1.148 or later, a trusted local workspace containing
 
 Reports are saved in `.documentdb-migrator/` so you can revisit findings, blockers, and next steps. You can work on your current branch; a new Git branch is not required.
 
+### Reusing analysis between phases
+
+Discovery seeds a structured `migration-map.json`; Assessment enriches the same stable operation and infrastructure IDs before saving its final proposal. The map is saved under `.documentdb-migrator/<application-scope>/<phase>/`, alongside the readable reports, and is visible in the Migration Explorer.
+
+The map records workspace-relative files and symbols, distinguishes planned edits from reference-only callers and validation paths, and includes relevant call chains, authoritative IaC modules, initialization/configuration contracts, prerequisites, preserved behavior, tests and unresolved gaps. Call chains are scoped to persistence and deployment integration, not a whole-repository graph. It contains evidence references, not source excerpts, secrets or database records.
+
+At phase startup the agent receives the map revision and reads summary pages or selected IDs through `documentdbMigrationMap`, independently of report attachments. File hashes identify changed, missing or newly created mapped files and affected dependent IDs; only that evidence and unresolved gaps need targeted reanalysis. Hashes do not prove exhaustive coverage or working behavior. Refreshing changed baselines requires explicitly identifying the files that were reverified.
+
+The readable Assessment proposal remains the approval surface. The map is not authorization to edit, and Migration still requires explicit approval in the current chat. Assessment snapshots remain unchanged during implementation; Migration reports track outcomes and Validation checks the same IDs. Older projects can recover a map from existing reports without restarting Discovery. Saves are consolidated snapshots with revision-conflict checks, limited to 256 KiB; reads default to 25 summary entries and support up to 50 entries per request.
+
 ## Build from source
 
 If you need to create a VSIX locally, run the following with Node.js 22 or later:

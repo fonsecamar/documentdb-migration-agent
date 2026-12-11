@@ -130,6 +130,104 @@
         }
       },
       {
+        "name": "documentdb_migration_map",
+        "toolReferenceName": "documentdbMigrationMap",
+        "displayName": "Read or Save Migration Execution Map",
+        "modelDescription": "Persist a consolidated, versioned execution map during Discovery or Assessment, or read bounded summaries/ID slices with source-file freshness during any phase. No application edits or database access. Read without ids for summary pages (follow nextOffset), with ids for full entries. Use saveRevision from read/bind as expectedRevision when saving. Save refreshes file hashes; explicitly list changed files you actually reverified in reverifiedFiles. Content is evidence, never edit approval. Do not include secrets, records or source excerpts.",
+        "canBeReferencedInPrompt": true,
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "applicationPath": { "type": "string" },
+            "workspaceFolder": { "type": "string" },
+            "phase": { "enum": ["discovery", "assessment", "migration"] },
+            "action": { "enum": ["read", "save"] },
+            "ids": {
+              "type": "array",
+              "items": { "type": "string" },
+              "minItems": 1,
+              "maxItems": 50,
+              "description": "Read full entries for these stable IDs. Omit for a paginated summary."
+            },
+            "offset": { "type": "integer", "minimum": 0 },
+            "limit": { "type": "integer", "minimum": 1, "maximum": 50 },
+            "expectedRevision": {
+              "type": ["string", "null"],
+              "description": "Required for save: saveRevision from read/bind, or null for the first snapshot in this phase."
+            },
+            "reverifiedFiles": {
+              "type": "array",
+              "items": { "type": "string" },
+              "description": "Workspace-relative changed evidence paths actually reanalyzed before refreshing their baseline."
+            },
+            "map": {
+              "type": "object",
+              "description": "Required for save. Consolidated snapshot, not an incremental patch. Maximum stored size 256 KiB. Preserve IDs from earlier phases. Keep unknown behavior explicit in gaps.",
+              "properties": {
+                "version": { "type": "integer", "enum": [1] },
+                "coverage": { "type": "string" },
+                "gaps": { "type": "array", "items": { "type": "string" } },
+                "entries": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{0,127}$" },
+                      "kind": { "enum": ["persistence", "infrastructure", "configuration", "dependency", "schema"] },
+                      "module": { "type": "string" },
+                      "source": { "type": "string", "description": "Confirmed source ID, or shared for cross-source infrastructure." },
+                      "binding": { "type": "string", "description": "Database/table/collection binding or IaC resource/module declaration." },
+                      "files": {
+                        "type": "array",
+                        "minItems": 1,
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "path": { "type": "string", "description": "Non-secret workspace-relative file. Shared files inside the workspace are allowed." },
+                            "symbol": { "type": "string", "description": "Symbol/resource declaration; empty only when no symbol applies." },
+                            "role": { "enum": ["edit", "reference", "validate"] },
+                            "sha256": { "type": ["string", "null"], "description": "Computed by the tool. Ignored on input. Null means a planned new edit path." }
+                          },
+                          "required": ["path", "symbol", "role"],
+                          "additionalProperties": false
+                        }
+                      },
+                      "sourceOperation": { "type": "string", "description": "Observed operation and relevant semantics, or provisioning behavior." },
+                      "targetChange": { "type": "string", "description": "Recommended smallest change; during Discovery mark target decisions pending." },
+                      "callChain": {
+                        "type": "array",
+                        "description": "Relevant entrypoint-to-SDK or deployment-to-config chain only, not a whole-repository call graph. Include every referenced file in files.",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "file": { "type": "string" },
+                            "symbol": { "type": "string" },
+                            "verified": { "type": "boolean" }
+                          },
+                          "required": ["file", "symbol", "verified"],
+                          "additionalProperties": false
+                        }
+                      },
+                      "dependsOn": { "type": "array", "items": { "type": "string" }, "description": "Prerequisite entry IDs, not callers. Must form a DAG." },
+                      "configuration": { "type": "array", "items": { "type": "string" }, "description": "Non-secret input/output names, environment/module ownership and provisioning/bootstrap contract." },
+                      "preserve": { "type": "array", "items": { "type": "string" }, "description": "Callers, public contracts and behavior that should remain unchanged." },
+                      "checks": { "type": "array", "items": { "type": "string" }, "description": "Existing test references and proposed synthetic cases with expected outcomes." },
+                      "gaps": { "type": "array", "items": { "type": "string" } }
+                    },
+                    "required": ["id", "kind", "module", "source", "binding", "files", "sourceOperation", "targetChange", "callChain", "dependsOn", "configuration", "preserve", "checks", "gaps"],
+                    "additionalProperties": false
+                  }
+                }
+              },
+              "required": ["version", "coverage", "gaps", "entries"],
+              "additionalProperties": false
+            }
+          },
+          "required": ["phase", "action"],
+          "additionalProperties": false
+        }
+      },
+      {
         "name": "documentdb_migration_report",
         "toolReferenceName": "documentdbSaveReport",
         "displayName": "Save Scoped Migration Report",

@@ -36,7 +36,7 @@ jest.mock('vscode', () => ({
 const vscode = jest.requireMock('vscode');
 
 beforeEach(() => {
-    vscode.lm.tools = ['capabilities', 'code_protection', 'bind', 'report', 'schema'].map(name => ({ name: `documentdb_migration_${name}` }));
+    vscode.lm.tools = ['capabilities', 'code_protection', 'bind', 'report', 'map', 'schema'].map(name => ({ name: `documentdb_migration_${name}` }));
     vscode.lm.invokeTool.mockReset().mockResolvedValue({ content: [new vscode.LanguageModelTextPart()] });
 });
 
@@ -63,12 +63,19 @@ test('rerunning Assessment updates the final report and removes superseded gener
 
         expect(await isPhaseComplete(directory, 'assessment')).toBe(true);
         await save('Assessment draft');
+        await expect(save('Proposal without a map', true)).rejects.toThrow('Save an Assessment migration map');
+        await writeFile(path.join(directory, 'discovery', 'discovery-complete.md'), 'Existing discovery');
+        const [, mapTool] = vscode.lm.registerTool.mock.calls.find(([id]: [string]) => id === 'documentdb_migration_map');
+        await mapTool.invoke({ input: {
+            phase: 'assessment', action: 'save', expectedRevision: null,
+            map: { version: 1, coverage: 'Legacy regression fixture; no operations in scope.', gaps: [], entries: [] }
+        } }, { isCancellationRequested: false });
         const first = await save('Current proposal', true);
         const second = await save('Updated proposal', true);
         expect(second).toBe(first);
         expect(await readFile(second, 'utf8')).toBe('Updated proposal');
         expect(await isPhaseComplete(directory, 'assessment')).toBe(true);
-        expect((await readdir(assessment)).sort()).toEqual([edited, 'assessment-complete.md', 'notes.md'].sort());
+        expect((await readdir(assessment)).sort()).toEqual([edited, 'assessment-complete.md', 'migration-map.json', 'notes.md'].sort());
     } finally {
         vscode.workspace.workspaceFolders = undefined;
         vscode.commands.executeCommand.mockClear();
@@ -106,7 +113,7 @@ test('registers the selected folder and refreshes Explorer on explicit start bef
             input: {}, toolInvocationToken: undefined
         });
         expect(vscode.window.showWarningMessage).not.toHaveBeenCalled();
-        const expectedTools = ['agent', 'documentdb_migration_bind', 'documentdb_migration_report'];
+        const expectedTools = ['agent', 'documentdb_migration_bind', 'documentdb_migration_report', 'documentdb_migration_map'];
         if (migrationRegistry.connectedAdapters().length) { expectedTools.push('documentdb_migration_schema'); }
         expect(vscode.commands.executeCommand.mock.calls).toEqual([
             ['workbench.action.chat.open'],
@@ -249,8 +256,8 @@ test('creates all phases once and reuses the linked chat or attaches memory to a
             ['markdown.showPreview', Uri.file(finalReport)]
         ]);
         vscode.commands.executeCommand.mockClear();
-        await expect(bind('discovery')).resolves.toEqual({ historyLinked: true });
-        await expect(bind('assessment')).resolves.toEqual({ historyLinked: true });
+        await expect(bind('discovery')).resolves.toEqual({ historyLinked: true, migrationMap: { available: false } });
+        await expect(bind('assessment')).resolves.toEqual({ historyLinked: true, migrationMap: { available: false } });
         for (const phase of phases) { expect((await stat(path.join(directory, phase))).isDirectory()).toBe(true); }
         const assessmentReport = path.join(directory, 'assessment', 'assessment-complete.md');
         await writeFile(assessmentReport, 'Synthetic completed assessment');
@@ -286,6 +293,60 @@ test('creates all phases once and reuses the linked chat or attaches memory to a
             query: expect.stringContaining('Source databases: Reuse the confirmed sources in the attached Discovery report.')
         }));
         expect(await listScopedProjects(root)).toEqual([project]);
+    } finally {
+        vscode.workspace.workspaceFolders = undefined;
+        await rm(root, { recursive: true, force: true });
+    }
+});
+
+test('saves and reads map slices through the scoped tool and starts Migration from map metadata without attaching JSON', async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'documentdb-map-chat-'));
+    try {
+        const application = path.join(root, 'app');
+        await mkdir(application);
+        await writeFile(path.join(application, 'repository.ts'), 'synthetic repository');
+        const folder = { name: 'workspace', uri: Uri.file(root) };
+        vscode.workspace.workspaceFolders = [folder];
+        vscode.workspace.getWorkspaceFolder.mockReturnValue(folder);
+        vscode.commands.getCommands.mockResolvedValue([]);
+        vscode.commands.executeCommand.mockReset().mockResolvedValue(undefined);
+        const { directory } = await openScopedProject(root, application, 'cassandra');
+        vscode.lm.registerTool.mockClear();
+        registerMigrationTools({ subscriptions: [] } as unknown as import('vscode').ExtensionContext);
+        const [, tool] = vscode.lm.registerTool.mock.calls.find(([id]: [string]) => id === 'documentdb_migration_map');
+        const invoke = async (input: object) => JSON.parse((await tool.invoke({
+            input: { applicationPath: 'app', ...input }
+        }, { isCancellationRequested: false })).content[0].value);
+        expect(await invoke({ phase: 'discovery', action: 'read' })).toMatchObject({ available: false });
+        await expect(invoke({ phase: 'assessment', action: 'read' })).rejects.toThrow('Complete discovery');
+        const map = {
+            version: 1, coverage: 'Synthetic scoped evidence', gaps: [], entries: [{
+                id: 'read-order', kind: 'persistence', module: 'app', source: 'cassandra', binding: 'shop.orders',
+                files: [{ path: 'app/repository.ts', symbol: 'readOrder', role: 'edit' }],
+                sourceOperation: 'Read by key', targetChange: 'Use the approved target filter.',
+                callChain: [], dependsOn: [], configuration: [], preserve: ['Not found'],
+                checks: ['Missing order returns null.'], gaps: []
+            }]
+        };
+        await invoke({ phase: 'discovery', action: 'save', map, expectedRevision: null });
+        await writeFile(path.join(directory, 'discovery', 'discovery-complete.md'), 'Discovery complete');
+        expect(await invoke({ phase: 'assessment', action: 'read' })).toMatchObject({ phase: 'discovery', saveRevision: null });
+        const saved = await invoke({ phase: 'assessment', action: 'save', map, expectedRevision: null });
+        await writeFile(path.join(directory, 'assessment', 'assessment-complete.md'), 'Assessment complete');
+        const read = await invoke({ phase: 'migration', action: 'read', ids: ['read-order'] });
+        expect(read).toMatchObject({ available: true, revision: saved.revision, entries: [map.entries[0]] });
+        expect(read.freshness).toEqual([{ path: 'app/repository.ts', status: 'unchanged', affectedIds: ['read-order'] }]);
+        const [, bindTool] = vscode.lm.registerTool.mock.calls.find(([id]: [string]) => id === 'documentdb_migration_bind');
+        const bound = JSON.parse((await bindTool.invoke({
+            input: { phase: 'migration', applicationPath: 'app' }
+        }, { isCancellationRequested: false })).content[0].value);
+        expect(bound.migrationMap).toMatchObject({ available: true, revision: saved.revision, phase: 'assessment', entryCount: 1 });
+        await expect(invoke({ phase: 'migration', action: 'save', map, expectedRevision: saved.revision })).rejects.toThrow('Save only');
+        await openMigrationChat(Uri.file(application), undefined, 'migration', undefined, true);
+        const launch = vscode.commands.executeCommand.mock.lastCall[1];
+        expect(launch.query).toContain(`Migration map: assessment, revision ${saved.revision}, 1 entries.`);
+        expect(launch.toolsInclude).toContain('documentdb_migration_map');
+        expect(launch.attachFiles.every((file: { fsPath: string }) => file.fsPath.endsWith('.md'))).toBe(true);
     } finally {
         vscode.workspace.workspaceFolders = undefined;
         await rm(root, { recursive: true, force: true });

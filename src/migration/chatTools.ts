@@ -8,6 +8,7 @@ import { renderSchemaReport } from './schemaReport';
 import { Logger } from '../utils/logger';
 import { bindMigrationChat, checkCodeProtection, manageChatModels, migrationChatResource, requirePreviousPhases, resolveApplicationFolder } from './migrationChat';
 import { completionReport, ensureProjectIgnored, inspectScopedProject, isPhase, openScopedProject, Phase, ReportKind, savePhaseReport, saveSchemaExport } from './projectStorage';
+import { loadMigrationMap, MapSelection, readMigrationMap, saveMigrationMap } from './migrationMap';
 
 interface ApplicationScope {
     workspaceFolder?: string;
@@ -16,6 +17,14 @@ interface ApplicationScope {
 
 interface SourceInput extends ApplicationScope {
     source: string;
+}
+
+interface MapToolInput extends ApplicationScope, MapSelection {
+    action: 'read' | 'save';
+    phase: Phase;
+    map?: unknown;
+    expectedRevision?: string | null;
+    reverifiedFiles?: string[];
 }
 
 interface SchemaInput extends SourceInput {
@@ -280,13 +289,42 @@ export function registerMigrationTools(context: vscode.ExtensionContext, refresh
         if (input.phase !== 'discovery') {
             await requirePreviousPhases(await inspectScopedProject(folder.uri.fsPath, application.fsPath), input.phase);
         }
-        const { project } = await projectForTool(folder, application, chatToken, input.source);
+        const { project, directory } = await projectForTool(folder, application, chatToken, input.source);
+        const map = await loadMigrationMap(directory, project.applicationPath, input.phase);
         refresh?.();
         return {
             historyLinked: await bindMigrationChat(context, folder, project.id, input.phase, chatToken),
+            migrationMap: map ? { available: true, phase: map.phase, revision: map.revision, entryCount: map.entries.length,
+                saveRevision: map.phase === input.phase ? map.revision : null } : { available: false },
             ...(input.phase !== 'discovery' && project.discoveredSources !== undefined
                 ? { discoveredSources: project.discoveredSources } : {})
         };
+    });
+
+    register<MapToolInput>(context, 'documentdb_migration_map', async (input, token, chatToken) => {
+        if (!isPhase(input.phase) || !['read', 'save'].includes(input.action)) { throw new Error('Provide a map action and valid phase.'); }
+        const folder = workspaceFolder(input.workspaceFolder);
+        const application = await resolveApplicationFolder(folder, input.applicationPath ?? '.');
+        if (input.phase !== 'discovery') {
+            await requirePreviousPhases(await inspectScopedProject(folder.uri.fsPath, application.fsPath), input.phase);
+        }
+        const { project, directory } = await projectForTool(folder, application, chatToken);
+        if (token.isCancellationRequested) { throw new vscode.CancellationError(); }
+        if (input.action === 'save') {
+            if (input.phase === 'migration' || (input.expectedRevision !== null && typeof input.expectedRevision !== 'string')) {
+                throw new Error('Save only Discovery or Assessment maps with expectedRevision (null for the first snapshot in that phase).');
+            }
+            const saved = await saveMigrationMap(folder.uri.fsPath, directory, project.applicationPath,
+                input.phase, input.map, input.expectedRevision, input.reverifiedFiles);
+            refresh?.();
+            return saved;
+        }
+        const map = await loadMigrationMap(directory, project.applicationPath, input.phase);
+        if (!map) {
+            return { available: false, guidance: 'No migration map exists. Reuse existing reports to fill the missing structured evidence; do not restart Discovery.' };
+        }
+        return { available: true, ...await readMigrationMap(folder.uri.fsPath, map, input),
+            saveRevision: map.phase === input.phase ? map.revision : null };
     });
 
     register<ApplicationScope & { report: string; phase?: Phase; complete?: boolean; kind: ReportKind; discoveredSources?: string[] }>(
@@ -312,7 +350,13 @@ export function registerMigrationTools(context: vscode.ExtensionContext, refresh
         const folder = workspaceFolder(input.workspaceFolder);
         const application = await resolveApplicationFolder(folder, input.applicationPath ?? '.');
         if (token.isCancellationRequested) { throw new vscode.CancellationError(); }
-        const { directory } = await projectForTool(folder, application, chatToken);
+        const { directory, project } = await projectForTool(folder, application, chatToken);
+        if (phase === 'assessment' && input.complete) {
+            const map = await loadMigrationMap(directory, project.applicationPath, phase);
+            if (map?.phase !== 'assessment') {
+                throw new Error('Save an Assessment migration map before completing the Assessment report. Reuse existing evidence rather than restarting Discovery.');
+            }
+        }
         const file = await savePhaseReport(directory, phase, input.kind, input.report, input.complete, input.discoveredSources);
         refresh?.();
         return { file };
