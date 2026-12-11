@@ -21,21 +21,9 @@ export interface SourceAdapter {
     connected?: ConnectedSchemaAdapter;
 }
 
-export interface ConnectedScope {
-    accountId: string;
-    database?: string;
-    containers?: string[];
-}
-
 export interface ConnectedSchemaAdapter {
-    credential?: { command: string; configure(context: ExtensionContext): Promise<void> };
-    validateScope(scope: ConnectedScope): void;
-    read(context: ExtensionContext, scope: ConnectedScope, token: CancellationToken):
-        Promise<SchemaPlan | { databases: object } | { containers: object }>;
-    planFile(metadata: unknown): SchemaPlan;
-    readGuidance?(): Promise<string>;
-    sample?(context: ExtensionContext, accountId: string, database: string, collection: string,
-        token: CancellationToken): Promise<Record<string, unknown> | null>;
+    registerTools(context: ExtensionContext, refresh?: () => void): void;
+    canSample: boolean;
 }
 
 export interface LanguageAdapter {
@@ -90,7 +78,7 @@ export class MigrationRegistry {
                 label,
                 agent,
                 schema: connected ? 'connected' : planSchema ? 'offline' : 'agent',
-                canSample: Boolean(connected?.sample),
+                canSample: connected?.canSample ?? false,
                 skill,
                 applicationLanguages: this.applicationAdapters(id).map(({ language }) => language.id)
             })),
@@ -133,6 +121,6 @@ export class MigrationRegistry {
     }
 }
 
-import type { CancellationToken, ExtensionContext } from 'vscode';
+import type { ExtensionContext } from 'vscode';
 import type { TargetCollection } from './target/documentDb';
 

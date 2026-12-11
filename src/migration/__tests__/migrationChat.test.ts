@@ -3,7 +3,6 @@ import { mkdtemp, mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/
 import { tmpdir } from 'node:os';
 import * as path from 'node:path';
 import { Uri } from 'vscode';
-import { migrationRegistry } from '../catalog';
 import { checkMigrationChatAvailability, openMigrationChat } from '../migrationChat';
 import { registerMigrationTools } from '../chatTools';
 import { isPhaseComplete, listScopedProjects, openScopedProject, phases } from '../projectStorage';
@@ -114,7 +113,6 @@ test('registers the selected folder and refreshes Explorer on explicit start bef
         });
         expect(vscode.window.showWarningMessage).not.toHaveBeenCalled();
         const expectedTools = ['agent', 'documentdb_migration_bind', 'documentdb_migration_report', 'documentdb_migration_map'];
-        if (migrationRegistry.connectedAdapters().length) { expectedTools.push('documentdb_migration_schema'); }
         expect(vscode.commands.executeCommand.mock.calls).toEqual([
             ['workbench.action.chat.open'],
             ['workbench.action.chat.newLocalChat'],

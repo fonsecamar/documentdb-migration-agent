@@ -5,30 +5,16 @@ import { migrationRegistry } from './catalog';
 import { git } from './git';
 import { loadMigrationMap } from './migrationMap';
 import { ensureProjectIgnored, finalPhaseReports, inspectScopedProject, isPhaseComplete, openScopedProject, Phase, phaseFiles, phases, projectRoot } from './projectStorage';
+import { migrationChatResource, resolveApplicationFolder } from './toolUtils';
+export { migrationChatResource, resolveApplicationFolder } from './toolUtils';
 
 const agent = 'DocumentDB Migration';
 const capabilitiesTool = 'documentdb_migration_capabilities';
-const schemaTool = 'documentdb_migration_schema';
 const coordinatorTools = [
     capabilitiesTool, 'documentdb_migration_code_protection',
     'documentdb_migration_bind', 'documentdb_migration_report', 'documentdb_migration_map'
 ];
 export const manageChatModels = () => vscode.commands.executeCommand('workbench.action.chat.manage');
-
-export async function resolveApplicationFolder(folder: vscode.WorkspaceFolder, relative: string): Promise<vscode.Uri> {
-    if (!vscode.workspace.isTrusted || folder.uri.scheme !== 'file' || path.isAbsolute(relative) ||
-        /^[a-z]:/iu.test(relative)) {
-        throw new Error('Select a folder inside a trusted local workspace.');
-    }
-    const root = await realpath(folder.uri.fsPath);
-    const candidate = await realpath(path.resolve(root, relative));
-    const fromRoot = path.relative(root, candidate);
-    if (path.isAbsolute(fromRoot) || fromRoot === '..' || fromRoot.startsWith(`..${path.sep}`) ||
-        !(await stat(candidate)).isDirectory()) {
-        throw new Error('The application folder must be inside the selected workspace.');
-    }
-    return vscode.Uri.joinPath(folder.uri, ...fromRoot.split(path.sep).filter(Boolean));
-}
 
 export async function checkCodeProtection(directory: string, workspace: string) {
     try {
@@ -64,17 +50,6 @@ let opening: Promise<unknown> = Promise.resolve();
 
 const sessionKey = (folder: vscode.WorkspaceFolder, id: string, phase: Phase) =>
     `documentdb-migrator.session:${folder.uri.toString()}:${id}:${phase}`;
-
-export function migrationChatResource(token: unknown): string | undefined {
-    if (!token || typeof token !== 'object' || !('sessionResource' in token)) { return undefined; }
-    const uri = token.sessionResource;
-    if (!uri || typeof uri !== 'object' || !('scheme' in uri) || uri.scheme !== 'vscode-chat-session' ||
-        !('authority' in uri) || typeof uri.authority !== 'string' || !/^[a-z0-9-]+$/u.test(uri.authority) ||
-        !('path' in uri) || typeof uri.path !== 'string' || !/^\/[a-z0-9_-]+$/iu.test(uri.path)) {
-        return undefined;
-    }
-    return vscode.Uri.from({ scheme: uri.scheme, authority: uri.authority, path: uri.path }).toString();
-}
 
 export async function bindMigrationChat(context: vscode.ExtensionContext, folder: vscode.WorkspaceFolder,
     id: string, phase: Phase, token: unknown) {
@@ -127,7 +102,7 @@ export async function checkMigrationChatAvailability(): Promise<void> {
 }
 
 function migrationChatTools(): string[] {
-    return migrationRegistry.connectedAdapters().length ? [...coordinatorTools, schemaTool] : coordinatorTools;
+    return coordinatorTools;
 }
 
 export async function requirePreviousPhases(scoped: { exists: boolean; directory: string }, phase: Phase): Promise<void> {
